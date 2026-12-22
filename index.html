@@ -347,6 +347,17 @@
     .app.chatting{grid-template-rows:1fr}
     .app.chatting .rail{display:none}
     .emojiPanel{left:8px;right:8px;bottom:70px;width:auto;max-height:46vh}
+
+    .emojiPanel{
+  position:absolute;left:12px;bottom:74px;width:min(390px,calc(100% - 24px));
+  height:360px;max-height:55vh;z-index:30;border:1px solid var(--line);
+  background:#121712;padding:10px;border-radius:18px;
+  box-shadow:0 16px 40px rgba(0,0,0,.85);display:flex;flex-direction:column;
+}
+.gifGrid{
+  display:grid;grid-template-columns:repeat(2,1fr);gap:8px;
+  margin-top:8px;align-items:start;min-height:140px;
+}
   }
 </style>
 </head>
@@ -1362,33 +1373,69 @@ function openChat(id, other, chatObj){
       tBody.append(g);
     } else if(name === "GIF"){
       const grid = el("div","gifGrid");
-      const gKey = store.get("wc_giphy_key");
-      const searchInp = el("input","field"); searchInp.placeholder = "Search GIFs..."; searchInp.style.margin = "0 0 8px";
-      const loadGifs = async (q = "") => {
+      const status = el("div","","Loading GIFs...");
+      status.style.cssText = "grid-column:1/-1;text-align:center;color:var(--muted);padding:14px;font-size:.85rem";
+      const searchInp = el("input","field");
+      searchInp.placeholder = "Search GIFs...";
+      searchInp.style.cssText = "margin:0 0 8px;background:#1a211a;color:#fff;border:1px solid rgba(255,255,255,.15)";
+
+      const showSamples = () => {
         grid.replaceChildren();
+        SAMPLE_GIFS.forEach(u => {
+          const im = new Image(); im.src = u;
+          im.onclick = () => { sendMessage(id, {gifUrl:u}, "GIF"); ePanel.hidden = true; };
+          grid.append(im);
+        });
+      };
+
+      const getGiphyKey = async () => {
+        let gKey = store.get("wc_giphy_key");
         if(!gKey){
-          SAMPLE_GIFS.forEach(u => { const im = new Image(); im.src = u; im.onclick = () => { sendMessage(id, {gifUrl:u}, "GIF"); ePanel.hidden=true; }; grid.append(im); });
-          return;
+          try{
+            const kSnap = await getDoc(doc(db, "appConfig", "keys"));
+            if(kSnap.exists()){
+              const k = kSnap.data();
+              gKey = k.giphyKey || k.giphykey || "";
+              if(gKey) store.set("wc_giphy_key", gKey);
+            }
+          }catch(e){}
         }
+        return gKey;
+      };
+
+      const loadGifs = async (q = "") => {
+        grid.replaceChildren(status);
+        status.textContent = q ? `Searching "${q}"...` : "Loading trending GIFs...";
+        const gKey = await getGiphyKey();
+        if(!gKey){ showSamples(); return; }
         try{
           const url = q
             ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(gKey)}&q=${encodeURIComponent(q)}&limit=16&rating=g`
             : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(gKey)}&limit=16&rating=g`;
           const res = await fetch(url);
           const data = await res.json();
-          (data.data || []).forEach(g => {
+          if(!res.ok || !data.data?.length){
+            grid.replaceChildren(status);
+            status.textContent = data.message ? `GIPHY Error: ${data.message}` : "No GIFs found.";
+            return;
+          }
+          grid.replaceChildren();
+          data.data.forEach(g => {
             const u = g.images?.fixed_width?.url || g.images?.original?.url;
             if(!u) return;
-            const im = new Image(); im.src = u; im.onclick = () => { sendMessage(id, {gifUrl:u}, "GIF"); ePanel.hidden=true; };
+            const im = new Image(); im.src = u; im.loading = "lazy";
+            im.onclick = () => { sendMessage(id, {gifUrl:u}, "GIF"); ePanel.hidden = true; };
             grid.append(im);
           });
         }catch(e){
-          SAMPLE_GIFS.forEach(u => { const im = new Image(); im.src = u; im.onclick = () => { sendMessage(id, {gifUrl:u}, "GIF"); ePanel.hidden=true; }; grid.append(im); });
+          showSamples();
         }
       };
+
       let gt;
       searchInp.oninput = () => { clearTimeout(gt); gt = setTimeout(() => loadGifs(searchInp.value.trim()), 350); };
-      tBody.append(searchInp, grid); loadGifs();
+      tBody.append(searchInp, grid);
+      loadGifs();
     } else if(name === "Gifts"){
       const g = el("div","giftGrid");
       GIFTS.forEach(gf => {
